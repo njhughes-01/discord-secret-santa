@@ -41,6 +41,11 @@ export async function registerDiscordCommandsWithApi(
         type: 1,
       },
       {
+        name: 'incoming-tracking',
+        description: 'Privately view masked incoming package tracking numbers',
+        type: 1,
+      },
+      {
         name: 'info',
         description: 'View event details, budget, signup deadline, and total participants',
         type: 1,

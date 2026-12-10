@@ -249,6 +249,34 @@ export async function handleDiscordInteractions(req: Request, res: Response, db:
     const subCommand = data?.options?.[0]?.name;
 
     if (commandName === 'secret-santa' || commandName === 'santa') {
+      if (subCommand === 'incoming-tracking') {
+        const reply = (content: string) => res.json({
+          type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE || 4,
+          data: { flags: 64, content },
+        });
+        const matching = db.prepare('SELECT value FROM settings WHERE key = ?').get('is_matching_complete') as DbSettingRow;
+        if (matching?.value !== 'true') return reply('Matching is not complete yet.');
+        const participant = resolveDiscordParticipant(db, discordId, discordHandle, req.ip);
+        if (!participant) return reply('No Secret Santa registration found for your Discord account.');
+        const rows = db.prepare(`
+          SELECT t.tracking_number as trackingNumber
+          FROM tracking_info t JOIN matches m ON m.id = t.match_id
+          WHERE m.receiver_id = ?
+        `).all(participant.id) as { trackingNumber: string }[];
+        const numbers = rows.flatMap(({ trackingNumber }) => {
+          const value = trackingNumber.trim();
+          const groupedNumeric = /^(?:\d{4} ){4,7}\d{2,4}$/.test(value);
+          const groupedUps = /^1Z(?:[A-Z0-9 ]+)$/i.test(value);
+          const normalized = groupedNumeric || groupedUps ? value.replace(/ /g, '') : value;
+          const valid = /^\d{12,34}$/.test(normalized) || /^1Z[A-Z0-9]{16}$/i.test(normalized)
+            || /^[A-Z]{2}\d{9}[A-Z]{2}$/i.test(normalized) || /^TBA\d{12,15}$/i.test(normalized);
+          return valid ? [`•••• ${normalized.slice(-4)}`] : [];
+        });
+        if (!numbers.length) return reply('No tracking number to display yet.');
+        const shown = numbers.slice(0, 100);
+        return reply(`📦 **Incoming tracking**\n${shown.join('\n')}${numbers.length > shown.length ? '\nAdditional numbers omitted.' : ''}\n\nOnly the last four characters are shown. Live status is not available.`);
+      }
+
       if (subCommand === 'signup') {
         // Check if matches have already been generated for this year
         const matchingCompleteRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('is_matching_complete') as DbSettingRow;
@@ -385,7 +413,7 @@ export async function handleDiscordInteractions(req: Request, res: Response, db:
           type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE || 4,
           data: {
             flags: 64, // EPHEMERAL
-            content: `🎅 **Server Secret Santa 2026 Event Info**\n\n💰 **Gift Budget**: ${giftBudget}\n📅 **Signup Deadline**: ${deadlineStr}\n👥 **Total Registered Participants**: **${totalParticipants} server members**\n🎯 **Event Status**: ${statusLabel}\n\n👤 **Your Status**: ${userStatusLabel}\n\n💡 **Available Commands**:\n• \`/secret-santa signup\` — Register or update your shipping info\n• \`/secret-santa status\` — View your assigned gift recipient (private)\n• \`/secret-santa tracking\` — Submit package tracking code & ship date\n• \`/secret-santa participants\` — See who is registered (private, no assignments)\n• \`/secret-santa participants-public\` — Post the registered list for everyone to see\n• \`/secret-santa info\` — View event details & participant count`,
+            content: `🎅 **Server Secret Santa 2026 Event Info**\n\n💰 **Gift Budget**: ${giftBudget}\n📅 **Signup Deadline**: ${deadlineStr}\n👥 **Total Registered Participants**: **${totalParticipants} server members**\n🎯 **Event Status**: ${statusLabel}\n\n👤 **Your Status**: ${userStatusLabel}\n\n💡 **Available Commands**:\n• \`/secret-santa signup\` — Register or update your shipping info\n• \`/secret-santa status\` — View your assigned gift recipient (private)\n• \`/secret-santa tracking\` — Submit package tracking code & ship date\n• \`/secret-santa incoming-tracking\` — Privately view incoming tracking\n• \`/secret-santa participants\` — See who is registered (private, no assignments)\n• \`/secret-santa participants-public\` — Post the registered list for everyone to see\n• \`/secret-santa info\` — View event details & participant count`,
           },
         });
       }
