@@ -87,6 +87,34 @@ describe('Discord identity: renames, account linking and admin name edits', () =
   const auditActions = (action: string) =>
     db.prepare('SELECT details, severity FROM audit_logs WHERE action = ?').all(action) as { details: string; severity: string }[];
 
+  it('privately shows only masked incoming tracking for the matched Discord participant', async () => {
+    const addParticipant = db.prepare('INSERT INTO participants (id, discord_id, discord_handle, full_name, address, wishlist, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    addParticipant.run('recipient', '2', 'bob', 'Bob', 'Bob Address', '', '2026-01-01');
+    addParticipant.run('other', '3', 'other', 'Other', 'Other Address', '', '2026-01-01');
+    const addMatch = db.prepare('INSERT INTO matches (id, giver_id, giver_handle, giver_name, receiver_id, receiver_handle, receiver_name, receiver_address, receiver_wishlist, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const addTracking = db.prepare('INSERT INTO tracking_info (id, match_id, giver_handle, carrier, tracking_number, shipped_at) VALUES (?, ?, ?, ?, ?, ?)');
+    const add = (id: string, receiver: string, number: string) => {
+      addMatch.run(id, `giver-${id}`, `secret-${id}`, `Sender ${id}`, receiver, 'receiver', 'Receiver', 'Hidden Address', '', '2026-01-01');
+      addTracking.run(`tracking-${id}`, id, `secret-${id}`, 'Private carrier', number, 'Private date');
+    };
+    add('one', 'recipient', '1Z999AA10123451234');
+    add('two', 'recipient', '123456789012');
+    add('grouped', 'recipient', '9400 1118 9956 0000 0000 22');
+    add('other', 'other', '999999999999');
+    add('address', 'recipient', '12345-6789 1234');
+    const bob = discordMember('2', 'bob');
+    assert.match((await command(bob, 'incoming-tracking')).body.data.content, /not complete/i);
+    db.prepare("UPDATE settings SET value = 'true' WHERE key = 'is_matching_complete'").run();
+    const result = await command(bob, 'incoming-tracking');
+    assert.equal(result.body.data.flags, 64);
+    assert.match(result.body.data.content, /•••• 1234/);
+    assert.match(result.body.data.content, /•••• 9012/);
+    assert.match(result.body.data.content, /•••• 0022/);
+    assert.doesNotMatch(result.body.data.content, /secret-|Sender|Hidden Address|9999|1Z999/);
+    assert.match((await command(discordMember('3', 'other'), 'incoming-tracking')).body.data.content, /•••• 9999/);
+    assert.match((await command(discordMember('4', 'nobody'), 'incoming-tracking')).body.data.content, /No Secret Santa registration/);
+  });
+
   it('follows a Discord signup through a username change after matching', async () => {
     const token = await adminToken();
     const alice = discordMember('1', 'alice');
